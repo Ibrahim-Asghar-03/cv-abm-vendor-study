@@ -1,0 +1,20 @@
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Large raw datasets (keep sample images or synthetic CSVs tracked!)
+data/raw_images/*.mp4
+data/raw_images/*.avi
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# NetLogo temporary backup files
+*.nlogo~
+*.bak
