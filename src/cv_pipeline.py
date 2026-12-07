@@ -15,18 +15,28 @@ import matplotlib.pyplot as plt
 GRID_MIN = -16
 GRID_MAX = 16
 GRID_SIZE = 33
-WORK_WIDTH = 990
-WORK_HEIGHT = 660
+MAX_WORK_EDGE = 2400
 
 
-def detect_pedestrians_hog(image_bgr: np.ndarray, conf_thresh: float = 0.25, nms_iou: float = 0.4):
+def resize_for_hog(image):
+    """Enlarge small pedestrians for the 64 x 128 HOG window without stretching them."""
+    height, width = image.shape[:2]
+    scale = min(3.0, MAX_WORK_EDGE / max(width, height))
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    return cv2.resize(image, size, interpolation=cv2.INTER_LINEAR if scale >= 1 else cv2.INTER_AREA)
+
+
+def detect_pedestrians_hog(image_bgr: np.ndarray, conf_thresh: float = 1.0, nms_iou: float = 0.4):
     """Runs OpenCV's pretrained HOG + Linear SVM people detector with NMS."""
     hog = cv2.HOGDescriptor()
     hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
 
+    if image_bgr.shape[0] < 128 or image_bgr.shape[1] < 64:
+        return [], []
+
     boxes, weights = hog.detectMultiScale(
         image_bgr,
-        winStride=(8, 8),
+        winStride=(4, 4),
         padding=(8, 8),
         scale=1.05,
     )
@@ -37,6 +47,9 @@ def detect_pedestrians_hog(image_bgr: np.ndarray, conf_thresh: float = 0.25, nms
     boxes_list = [[int(x), int(y), int(w), int(h)] for (x, y, w, h) in boxes]
     scores_list = [float(w[0]) if isinstance(w, (list, np.ndarray)) else float(w) for w in weights]
 
+    # Resolve equal scores consistently across OpenCV worker schedules.
+    candidates = sorted(zip(scores_list, boxes_list), key=lambda item: (-item[0], item[1]))
+    scores_list, boxes_list = zip(*candidates)
     indices = cv2.dnn.NMSBoxes(boxes_list, scores_list, score_threshold=conf_thresh, nms_threshold=nms_iou)
     if len(indices) == 0:
         return [], []
@@ -46,7 +59,7 @@ def detect_pedestrians_hog(image_bgr: np.ndarray, conf_thresh: float = 0.25, nms
     return kept_boxes, kept_scores
 
 
-def boxes_to_density_grid(boxes, width: int, height: int, roi_ymin_ratio: float = 0.10):
+def boxes_to_density_grid(boxes, width: int, height: int, roi_ymin_ratio: float = 0.0):
     """
     Maps bottom-center foot-points (x + w/2, y + h) of detected pedestrians
     onto the 33x33 NetLogo grid, smooths with 3x3 Gaussian, and normalizes to [0, 100].
@@ -57,7 +70,7 @@ def boxes_to_density_grid(boxes, width: int, height: int, roi_ymin_ratio: float 
 
     for (x, y, w, h) in boxes:
         u = int(x + w / 2.0)
-        v = min(height - 1, int(y + h))  # Foot contact point
+        v = min(height - 1, int(y + h - 1))  # Last pixel inside the box
         if v < v_min:
             continue
         foot_points.append((u, v))
@@ -96,11 +109,11 @@ def export_netlogo_csv(norm_grid: np.ndarray, out_csv_path: str) -> None:
 def save_cv_diagnostic_figure(image_bgr, boxes, scores, foot_points, raw_grid, norm_grid, out_fig_path: str):
     """Saves a 3-panel figure: (1) HOG+SVM Detections, (2) Raw Bin Counts, (3) Normalized Density Map."""
     vis = cv2.cvtColor(image_bgr.copy(), cv2.COLOR_BGR2RGB)
-    for (x, y, w, h), score in zip(boxes, scores):
-        cv2.rectangle(vis, (x, y), (x + w, y + h), (0, 255, 0), 2)
-        cv2.putText(vis, f"{score:.2f}", (x, max(15, y - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1)
+    line_width = max(1, round(vis.shape[1] / 450))
+    for x, y, w, h in boxes:
+        cv2.rectangle(vis, (x, y), (x + w - 1, y + h - 1), (0, 255, 0), line_width)
     for (u, v) in foot_points:
-        cv2.circle(vis, (u, v), 5, (255, 0, 0), -1)
+        cv2.circle(vis, (u, v), 2 * line_width, (255, 0, 0), -1)
 
     extent = [GRID_MIN - 0.5, GRID_MAX + 0.5, GRID_MIN - 0.5, GRID_MAX + 0.5]
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.5))
@@ -116,10 +129,10 @@ def save_cv_diagnostic_figure(image_bgr, boxes, scores, foot_points, raw_grid, n
     fig.colorbar(im1, ax=axes[1], fraction=0.046, pad=0.04)
 
     im2 = axes[2].imshow(norm_grid, cmap="YlOrRd", vmin=0, vmax=100, extent=extent)
-    axes[2].set_title("3. Smoothed & Normalized Map (0-100)", fontweight="bold")
+    axes[2].set_title("3. Relative detected density", fontweight="bold")
     axes[2].set_xlabel("pxcor")
     axes[2].set_ylabel("pycor")
-    fig.colorbar(im2, ax=axes[2], fraction=0.046, pad=0.04)
+    fig.colorbar(im2, ax=axes[2], fraction=0.046, pad=0.04, label="% of scene peak")
 
     plt.tight_layout()
     os.makedirs(os.path.dirname(out_fig_path), exist_ok=True)
@@ -134,10 +147,13 @@ def process_image(image_path: str):
 
     stem = os.path.splitext(os.path.basename(image_path))[0]
     img = cv2.imread(image_path)
-    img_resized = cv2.resize(img, (WORK_WIDTH, WORK_HEIGHT))
+    if img is None:
+        raise ValueError(f"Cannot decode image: {image_path}")
+    img_resized = resize_for_hog(img)
 
     boxes, scores = detect_pedestrians_hog(img_resized)
-    raw_grid, norm_grid, foot_points = boxes_to_density_grid(boxes, WORK_WIDTH, WORK_HEIGHT)
+    height, width = img_resized.shape[:2]
+    raw_grid, norm_grid, foot_points = boxes_to_density_grid(boxes, width, height)
 
     out_csv = f"data/maps_csv/cv_hog_{stem}.csv"
     out_fig = f"results/figures/cv_pipeline_{stem}.png"
