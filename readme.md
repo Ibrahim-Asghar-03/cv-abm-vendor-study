@@ -21,3 +21,7 @@ Run the commands from the repository root. The photo command writes `data/maps_c
 On street1 the original pipeline produced two boxes and 18 nonzero cells. The revised pipeline produced six boxes and 42 nonzero cells. Each red dot marks the bottom center of a box. The entire photograph maps onto the grid, with the top row at `pycor = 16`. Smoothing combines nearby detections. A traffic value of 100 marks the highest smoothed value within this photograph. The grid uses image coordinates and does not correct for perspective.
 
 Two consecutive runs produced identical CSV and PNG files using Python 3.13.14, OpenCV 5.0.0, NumPy 2.4.4, pandas 3.0.2 and Matplotlib 3.10.9. The foreground pair on the left still has no boxes. Detection accuracy on independent photographs and downstream simulation results remain open.
+
+## Phase 2 evaluation
+
+The [Phase 2 report](docs/phase2.md) compares both frozen detectors on ten independently selected KITTI photographs, documents spatial errors and explains the choice of NetLogo input.
