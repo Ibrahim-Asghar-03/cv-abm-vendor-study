@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<model version="NetLogo 7.0.4" snapToGrid="true">
+<code><![CDATA[extensions [csv]
+globals [scene run-seed moves net-income]
+breed [customers customer]
+breed [vendors vendor]
+patches-own [base-traffic loaded?]
+vendors-own [window-profit]
+
+to setup
+  clear-turtles
+  clear-patches
+  set moves 0
+  set net-income 0
+  if not is-string? scene [ set scene "synth_gaussian" ]
+  random-seed run-seed
+  let rows csv:from-file (word "../data/maps_csv/" scene ".csv")
+  if first rows != ["pxcor" "pycor" "traffic_value"] or length rows != 1090 [ error "Invalid CSV header or size" ]
+  foreach but-first rows [ row ->
+    if length row != 3 [ error "Expected three fields" ]
+    let x item 0 row
+    let y item 1 row
+    let v item 2 row
+    if x != round x or y != round y or abs x > 16 or abs y > 16 or v < 0 or v > 100 [ error "Invalid map record" ]
+    ask patch x y [
+      if loaded? = true [ error "Duplicate patch" ]
+      set loaded? true
+      set base-traffic v
+      set pcolor scale-color green v -15 110
+    ]
+  ]
+  ask n-of 12 patches [ sprout-vendors 1 [ set color red set size 1.6 ] ]
+  create-customers 120 [ move-to one-of patches set size 0.55 set color white ]
+  reset-ticks
+end
+
+to go
+  ask vendors [ set window-profit window-profit - 2 ]
+  ask customers [
+    let delta one-of [[1 0] [-1 0] [0 1] [0 -1]]
+    let dest patch-at (first delta) (last delta)
+    if dest != nobody [
+      if random-float 1 < (1 + [base-traffic] of dest) / (1 + base-traffic) [ move-to dest ]
+    ]
+    let nearby vendors in-radius 3
+    if any? nearby [
+      ask min-one-of nearby [distance myself] [ set window-profit window-profit + 1 ]
+    ]
+  ]
+  tick
+  if ticks mod 10 = 0 [
+    set net-income net-income + sum [window-profit] of vendors
+    ask vendors [
+      if window-profit < 0 [
+        let candidate [patch-here] of one-of customers
+        if not any? vendors-on candidate [ move-to candidate set moves moves + 1 ]
+      ]
+      set window-profit 0
+    ]
+  ]
+end
+
+to-report clark-evans
+  let observed mean [min [distance myself] of other vendors] of vendors
+  report observed / (0.5 * sqrt (count patches / count vendors))
+end
+
+to-report sites
+  report map [v -> (list [xcor] of v [ycor] of v)] sort vendors
+end
+]]></code>
+<widgets>
+<view x="10" y="10" height="400" width="400" patchSize="12" minPxcor="-16" maxPxcor="16" minPycor="-16" maxPycor="16" wrappingAllowedX="false" wrappingAllowedY="false" showTickCounter="true" tickCounterLabel="ticks" updateMode="1" fontSize="12" frameRate="30"/>
+<button x="420" y="10" height="35" width="75" disableUntilTicks="false" forever="false" kind="Observer" display="Setup">setup</button>
+<button x="420" y="55" height="35" width="75" disableUntilTicks="true" forever="true" kind="Observer" display="Go">go</button>
+</widgets>
+<info>See docs/phase3.md in the repository for model rules and experiments.</info>
+<experiments>
+<experiment name="paired-maps" repetitions="1" sequentialRunOrder="true" runMetricsEveryStep="false" timeLimit="300">
+<setup>setup</setup><go>go</go>
+<metrics>
+<metric>clark-evans</metric>
+<metric>moves</metric>
+<metric>net-income</metric>
+<metric>mean [base-traffic] of customers</metric>
+<metric>sites</metric>
+<metric>sum [base-traffic * (pxcor + 17)] of patches</metric>
+<metric>sum [base-traffic * (pycor + 17)] of patches</metric>
+</metrics>
+<constants>
+<enumeratedValueSet variable="scene">
+<value value="&quot;synth_uniform&quot;"/>
+<value value="&quot;synth_gaussian&quot;"/>
+<value value="&quot;cv_hog_street1&quot;"/>
+<value value="&quot;003002_detector&quot;"/>
+<value value="&quot;003002_feet&quot;"/>
+</enumeratedValueSet>
+<steppedValueSet variable="run-seed" first="301" step="1" last="310"/>
+</constants>
+</experiment>
+</experiments>
+</model>

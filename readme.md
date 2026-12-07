@@ -25,3 +25,7 @@ Two consecutive runs produced identical CSV and PNG files using Python 3.13.14, 
 ## Phase 2 evaluation
 
 The [Phase 2 report](docs/phase2.md) compares both frozen detectors on ten independently selected KITTI photographs, documents spatial errors and explains the choice of NetLogo input.
+
+## Phase 3 vendor model
+
+The [Phase 3 report](docs/phase3.md) includes the runnable NetLogo model, paired experiments, figures and reproduction instructions.
